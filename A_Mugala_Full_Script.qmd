@@ -1,0 +1,2110 @@
+---
+title: "investigate the association of HIV infection status and, among HIV-positive individuals, HIV clinical disease severity with the time to cessation of nasopharyngeal SARS-CoV-2 viral shedding"
+
+author: "Mukuka Mwamba"
+format: docx
+editor: visual
+---
+
+Principal Investigator: Anchindika Mugala
+Methodological Lead: Mukuka Mwamba
+
+## A. STUDY OBJECTIVES
+### i. Overall Objective
+To investigate the association of HIV infection status and, among HIV-positive individuals, HIV clinical disease severity with the time to cessation of nasopharyngeal SARS-CoV-2 viral shedding
+
+### ii. Specific Objective(s)
+1. To estimate the median time to cessation of nasopharyngeal SARS-CoV-2 viral shedding according to HIV infection status and, among HIV-positive individuals, according to clinical disease severity
+
+2. To test for differences in the probability of persistent nasopharyngeal SARS-CoV-2 viral shedding over time according to HIV infection status and, among HIV-positive individuals, according to clinical disease severity
+
+3.	To assess the effects of HIV infection status and, among HIV-positive individuals, HIV clinical disease severity on the time to cessation of nasopharyngeal SARS-CoV-2 viral shedding
+## B. SAMPLE SIZE CALCULATION
+```{r echo = T, include = T, message = F, warning = F}
+epiR::epi.sscohortt(
+  irexp1 = 50/100, 
+  irexp0 = 80/100,
+  FT = NA,
+  n = NA,
+  power = 0.80,
+  r = 1,
+  design = 1,
+  sided.test = 2,
+  nfractional = FALSE,
+  conf.level = 0.95
+)
+
+```
+## C. GENERAL SETTTINGS
+```{r echo = T, include = F, message = F, warning = F}
+#WORKING DIRECTORY
+#setwd("C:/Users/mukuk/Desktop/MASTER FOLDER/Private Jobs/Anchindika Mugala/FINAL Docs")
+
+#Other settings
+options(timeout = 2000)
+options(scipen = 999) #Avoid scientific notation
+
+```
+## D. PACKAGE LOADINGS
+```{r echo = T, include = F, message = F, warning = F}
+# 1.  Data import
+library(readxl)
+
+# 2.  Data manipulation & visualization
+library(tidyverse)
+library(scales)
+library(patchwork)
+
+# 3.  Exploratory data analysis
+library(GGally)
+library(ggquickeda)
+
+# 4.  Survival analysis
+library(survival)
+library(survminer)
+library(ggsurvfit)
+library(ggkm)
+
+# 5.  Plot enhancements
+library(ggrepel)
+
+# 6.  Reporting and table generation
+library(gtsummary)
+library(flextable)
+
+# 7.  Create & export MS office document 
+library(officer)
+
+```
+## E. DATA
+### i. Full Data Set
+```{r echo = T, include = F, message = F, warning = F}
+# Import data
+data_files <- c(
+  Clean_Labeled_1 = "Clean_Labeled_1.xlsx",
+  Clean_Labeled_2 = "Clean_Labeled_2.xlsx"
+)
+
+list2env(
+  lapply(data_files, read_excel),
+  envir = .GlobalEnv
+)
+
+
+Anchi_Data <-
+  full_join(
+    Clean_Labeled_1,
+    Clean_Labeled_2,
+    by = join_by(Record_ID)
+  ) %>%
+  mutate(
+    
+    # Convert to factors
+    across(
+      c(
+        Event_Status,
+        HIV_Status,
+        Gender_Group,
+        ART_Therapy,
+        Co_Morbidity,
+        COVID_Vaccine,
+        Study_Site,
+        Conscious_Level,
+        Outcome_Status,
+        Oxygen_Saturation,
+        Clinical_Status,
+        Symptom_Duration
+      ),
+      factor
+    ),
+    
+    # Relevel factors
+    Symptom_Duration = fct_relevel(
+      Symptom_Duration,
+      "Less than 1 week",
+      "1 week",
+      "More than 1 week"
+    ),
+    
+    Suppressed_VL = factor(
+      if_else(
+        Viral_Load < 1000,
+        "Suppressed",
+        "Unsuppressed",
+        missing = NA_character_
+      )
+    ),
+    
+    Suppressed_VL = fct_relevel(
+      Suppressed_VL,
+      "Unsuppressed",
+      "Suppressed"
+    ),
+    
+    ART_Therapy = fct_relevel(
+      ART_Therapy,
+      "Not on ART",
+      "On ART"
+    ),
+    
+    Clinical_Status = fct_relevel(
+      Clinical_Status,
+      "Uncontrolled HIV infection",
+      "Controlled HIV infection"
+    ),
+    
+    Outcome_Status = fct_relevel(
+      Outcome_Status,
+      "Discharged",
+      "Continued care",
+      "LAMA",
+      "Died"
+    ),
+    
+    Oxygen_Saturation = fct_relevel(
+      Oxygen_Saturation,
+      "Below 90%",
+      "90 to 93%",
+      "Above 93%"
+    ),
+    
+    Conscious_Level = fct_relevel(
+      Conscious_Level,
+      "Not alert",
+      "Alert"
+    ),
+    
+    # Derived variables
+    BMI = Weight_Kilogrammes / (Height_Metres^2),
+    
+    Dummy_Status = if_else(
+      Event_Status == "Censored",
+      0,
+      1,
+      missing = NA_real_
+    ),
+    
+    # Correct data entry error
+    Hemoglobin_Levels = if_else(
+      Hemoglobin_Levels == 74,
+      7.4,
+      Hemoglobin_Levels,
+      missing = NA_real_
+    )
+  ) %>%
+  select(
+    Survival_Days,
+    Event_Status,
+    Dummy_Status,
+    Age_Years,
+    Gender_Group,
+    BMI,
+    HIV_Status,
+    Suppressed_VL,
+    ART_Therapy,
+    CD4_Count,
+    Clinical_Status,
+    Co_Morbidity,
+    COVID_Vaccine,
+    Symptom_Duration,
+    Oxygen_Saturation,
+    Temperature_Celcius,
+    Respiratory_Rate,
+    Pulse_Rate,
+    BP_Systolic,
+    BP_Diastolic,
+    Conscious_Level,
+    Hemoglobin_Levels,
+    WBC_Count,
+    Lymphocyte_Count,
+    Platelet_Count,
+    Serum_Creatinine,
+    Urea_Levels,
+    Sodium_Level,
+    Potassium_Levels,
+    Random_Blood_Sugar,
+    C_Reactive_Protein,
+    D_Dimer,
+    Study_Site
+  )
+
+#rm(data_files, Clean_Labeled_1, Clean_Labeled_2)
+
+```
+### ii. HIV Positive Data Set (Only)
+```{r echo = T, include = F, message = F, warning = F}
+Anchi_HIV_Positive_Data <- 
+  Anchi_Data %>% 
+  filter(
+    HIV_Status == "HIV positive"
+  ) %>% 
+  dplyr::mutate(
+    HIV_Status = fct_drop(
+      HIV_Status
+    )
+  )
+```
+## F. DESCRIPTIVE STATISTICS
+### i. TABLE 1: Descriptive Statistics
+```{r echo = T, include = T, message = F, warning = F}
+Anchi_Table_Descript <- 
+Anchi_Data %>% 
+  tbl_summary(
+    by = Event_Status,
+    include = c(
+      Age_Years,
+      Gender_Group,
+      BMI,
+      HIV_Status,
+      Suppressed_VL,
+      ART_Therapy,
+      CD4_Count,
+      Clinical_Status,
+      Co_Morbidity,
+      COVID_Vaccine,
+      Symptom_Duration,
+      Oxygen_Saturation,
+      Temperature_Celcius,
+      Respiratory_Rate,
+      Pulse_Rate,
+      BP_Systolic,
+      BP_Diastolic,
+      Conscious_Level,
+      Hemoglobin_Levels,
+      WBC_Count,
+      Lymphocyte_Count,
+      Platelet_Count,
+      Serum_Creatinine,
+      Urea_Levels,
+      Sodium_Level,
+      Potassium_Levels,
+      Random_Blood_Sugar,
+      C_Reactive_Protein,
+      D_Dimer,
+      Study_Site
+    ),
+    label = list(
+      Age_Years ~ "Age (Yr)",
+      Gender_Group ~ "Sex",
+      BMI ~ "Body mass index",
+      HIV_Status ~ "HIV status",
+      Suppressed_VL ~ "HIV suppression",
+      ART_Therapy ~ "ARV therapy",
+      CD4_Count ~ "CD4 count",
+      Clinical_Status ~ "HIV clinical status",
+      Co_Morbidity ~ "Co-morbidity",
+      COVID_Vaccine ~ "COVID vaccination",
+      Symptom_Duration ~ "COVID symptoms",
+      Oxygen_Saturation ~ "Oxygen saturation",
+      Temperature_Celcius ~ "Temperature (°C)",
+      Respiratory_Rate ~ "Respiratory rate",
+      Pulse_Rate ~ "Pulse rate",
+      BP_Systolic ~ "Systolic BP",
+      BP_Diastolic ~ "Diastolic BP",
+      Conscious_Level ~ "Conscious level",
+      Hemoglobin_Levels ~ "Haemoglobin level",
+      WBC_Count ~ "WBC count",
+      Lymphocyte_Count ~ "Lymphocyte count",
+      Platelet_Count ~ "Platelet count",
+      Serum_Creatinine ~ "Creatinine (µmol/L)",
+      Urea_Levels ~ "Urea level",
+      Sodium_Level ~ "Sodium level",
+      Potassium_Levels ~ "Potassium levels",
+      Random_Blood_Sugar ~ "Random blood sugar",
+      C_Reactive_Protein ~ "C-reactive protein (mg/L)",
+      D_Dimer ~ "D-dimer (mg/L)",
+      Study_Site ~ "Tertiary hospital"
+    ),
+  missing_text = "*"
+) %>%
+  add_p(
+    pvalue_fun = label_style_pvalue(digits = 3)
+  ) %>%
+  add_overall() %>% 
+  bold_labels() %>% 
+  italicize_levels() %>%
+  modify_spanning_header(
+    all_stat_cols() ~ "**Event Status**") %>% 
+  as_flex_table()
+
+Anchi_Table_Descript
+  
+```
+##### (Save table)
+```{r}
+save_as_docx(
+  Anchi_Table_Descript, 
+  path = "Anchi_Table_Descript.docx"
+)
+```
+### ii. By HIV Infection Status
+#### a) Survival Object (HIV Infection Status)
+```{r echo = T, include = F, message = F, warning = F}
+Survival_Object <- 
+  Surv(
+    time = Anchi_Data$Survival_Days,
+    event = Anchi_Data$Dummy_Status
+  )
+```
+#### b) Median Survival Time (HIV Infection Status)
+```{r echo = T, include = F, message = F, warning = F}
+KM_Fit_HIV <- 
+survfit2(
+  Survival_Object ~ HIV_Status,
+  data = Anchi_Data
+)
+```
+#### c) TABLE 2: Survival Characteristics By HIV Infection Status
+```{r echo = T, include = F, message = F, warning = F}
+Surv_Summary <-
+Anchi_Data %>%
+group_by(
+  HIV_Status
+) %>%
+summarise(
+  N = n(),
+  Person_Days = sum(
+    Survival_Days,
+    na.rm = TRUE
+  ),
+  Events = sum(
+    Event_Status == "Negative",
+    na.rm = TRUE
+  ),
+  Censored = sum(
+    Event_Status == "Censored",
+    na.rm = TRUE
+  )
+)
+
+
+Median_tbl <-
+summary(
+  KM_Fit_HIV
+)$table %>%
+as.data.frame() %>%
+tibble::rownames_to_column(
+  "HIV_Status"
+) %>%
+mutate(
+  HIV_Status = sub(
+    "HIV_Status=",
+    "",
+    HIV_Status
+  ),
+  Median_Time = sprintf(
+    "%.0f (%.0f, %.0f)",
+    median,
+    `0.95LCL`,
+    `0.95UCL`
+  )
+) %>%
+select(
+  HIV_Status,
+  Median_Time
+)
+
+
+Final_Surv_Summary <-
+full_join(
+  Surv_Summary,
+  Median_tbl
+)
+
+
+Anchi_Survival_Stats <- 
+Final_Surv_Summary %>%
+  gt::gt() %>%
+  cols_label(
+    HIV_Status = "HIV Status",
+    N = "N",
+    Person_Days = "Person-days",
+    Events = "Events",
+    Censored = "Censored",
+    Median_Time = "Median shedding time (95% CI)"
+  )
+
+Anchi_Survival_Stats
+```
+##### (Save table)
+```{r echo = T, include = F, message = F, warning = F}
+gt::gtsave(
+  Anchi_Survival_Stats,
+  filename = "Anchi_Survival_Stats.docx"
+)
+```
+### iii. By Status of HIV Clinical Disease
+#### a) Survival Object (Clinical Status)
+```{r echo = T, include = F, message = F, warning = F}
+HIV_Survival_Object <- 
+  Surv(
+    time = Anchi_HIV_Positive_Data$Survival_Days,
+    event = Anchi_HIV_Positive_Data$Dummy_Status
+  )
+```
+#### b) Median Survival Time (Clinical Status)
+```{r echo = T, include = F, message = F, warning = F}
+#Kaplan-Meier Statistics
+KM_Fit_Clinical <- 
+survfit2(
+  HIV_Survival_Object ~ Clinical_Status,
+  data = Anchi_HIV_Positive_Data
+)
+```
+#### c) TABLE 3: Survival Characteristics By Clinical Status
+```{r echo = T, include = F, message = F, warning = F}
+#Summarized Kaplan-Meier Survival Statistics
+Median_Clinical_tbl <-
+summary(
+  KM_Fit_Clinical
+)$table %>%
+as.data.frame() %>%
+tibble::rownames_to_column("Clinical_Status") %>%
+mutate(
+  Clinical_Status = sub(
+    "Clinical_Status=",
+    "",
+    Clinical_Status
+  ),
+  Median_Time = sprintf(
+    "%.0f (%.0f, %.0f)",
+    median,
+    `0.95LCL`,
+    `0.95UCL`
+  )
+) %>%
+select(
+  Clinical_Status,
+  Median_Time
+)
+
+#Summary Statistics
+Surv_Summary_Clinical <-
+Anchi_HIV_Positive_Data %>%
+group_by(
+  Clinical_Status
+) %>%
+summarise(
+  N = n(),
+  Person_Days = sum(
+    Survival_Days,
+    na.rm = TRUE
+  ),
+  Events = sum(
+    Event_Status == "Negative",
+    na.rm = TRUE
+  ),
+  Censored = sum(
+    Event_Status == "Censored",
+    na.rm = TRUE
+  )
+)
+
+#Joined Table
+Final_Surv_Clinical_Summary <-
+full_join(
+  Surv_Summary_Clinical,
+  Median_Clinical_tbl
+)
+
+#Create a gt table
+Anchi_Survival_Clinical_Stats <- 
+Final_Surv_Clinical_Summary %>%
+  gt::gt() %>%
+  cols_label(
+    Clinical_Status = "HIV Clinical Status",
+    N = "N",
+    Person_Days = "Person-days",
+    Events = "Events",
+    Censored = "Censored",
+    Median_Time = "Median shedding time (95% CI)"
+  )
+
+Anchi_Survival_Clinical_Stats
+```
+##### (Save table)
+```{r echo = T, include = F, message = F, warning = F}
+gt::gtsave(
+  Anchi_Survival_Clinical_Stats,
+  filename = "Anchi_Survival_Clinical_Stats.docx"
+)
+```
+### iv. Kaplan-Meier Survival Curves
+#### a) Figure 1: Overall Curve
+```{r echo = T, include = T, message = F, warning = F}
+Overall_Surv_Curve <-
+survfit2(
+  Survival_Object ~ 1,
+  data = Anchi_Data
+) %>%
+  ggsurvfit(
+    linewidth = 1.2,
+    linetype  = 1,
+    colour    = "blue2"
+  ) +
+  labs(
+    x = "Survival time (days)",
+    y = "Survival probability"
+  ) +
+  scale_x_continuous(
+    limits = c(0, 75),
+    breaks = c(0, 4, 14, 37, 72),
+    expand = expansion(mult = c(0.01, 0.05))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 1),
+    breaks = c(0, 0.25, 0.50, 0.75, 1),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  theme(
+    # Panel
+    panel.background = element_blank(),
+    panel.grid       = element_blank(),
+    panel.border     = element_blank(),
+    
+    # Plot title
+    plot.title = element_text(
+      face  = "bold",
+      size  = 14,
+      hjust = 0.5
+    ),
+    
+    # Y-axis
+    axis.line.y.left = element_line(
+      colour = "black",
+      linewidth = 0.5
+    ),
+    axis.text.y = element_text(
+      size   = 16,
+      colour = "black",
+      face   = "bold"
+    ),
+    axis.title.y = element_text(
+      size  = 14,
+      face  = "bold.italic",
+      hjust = 0.5,
+      vjust = 0.99
+    ),
+    axis.ticks.y = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # X-axis
+    axis.line.x.bottom = element_line(
+      colour = "black",
+      linewidth = 0.5
+    ),
+    axis.text.x = element_text(
+      size   = 16,
+      colour = "black",
+      face   = "bold",
+      angle  = 0,
+      hjust  = 0.5,
+      vjust  = 2
+    ),
+    axis.title.x = element_text(
+      size  = 14,
+      face  = "bold.italic",
+      vjust = 1
+    ),
+    axis.ticks.x = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # Legend
+    legend.title      = element_blank(),
+    legend.text       = element_text(
+      size   = 12,
+      colour = "black",
+      face   = "bold"
+    ),
+    legend.background = element_blank(),
+    legend.key.size   = unit(0.5, "cm"),
+    legend.key.width  = unit(0.5, "cm"),
+    legend.key.height = unit(0.75, "cm"),
+    legend.position   = c(0.75, 0.75)
+  ) +
+  
+  # Median survival reference lines
+  geom_segment(
+    aes(
+      x    = 0,
+      y    = 0.5,
+      xend = 14,
+      yend = 0.5
+    ),
+    colour    = "grey35",
+    linetype  = 3,
+    linewidth = 0.9
+  ) +
+  geom_segment(
+    aes(
+      x    = 14,
+      y    = 0.5,
+      xend = 14,
+      yend = 0
+    ),
+    colour    = "grey35",
+    linetype  = 3,
+    linewidth = 0.9
+  ) +
+  
+  add_censor_mark(
+    shape  = "/",
+    size   = 5,
+    colour = "black"
+  ) +
+  add_risktable(
+    size = 3.5,
+    fontface = "bold",
+    theme = list(
+      theme_risktable_default(
+        axis.text.y.size = 10
+      )
+    )
+  )
+
+Overall_Surv_Curve
+
+```
+Save overall Kaplan-Meier survival curve to MS Word document
+```{r echo = T, include = F, message = F, warning = F}
+# Save plot to MS Word
+ggsave("Overall_Surv_Curve.png",
+       Overall_Surv_Curve,
+       width = 10,
+       height = 7,
+       units = "in",
+       dpi = 300)
+
+Overall_Surv_Curve_docx <- read_docx()
+
+Overall_Surv_Curve_docx <- 
+  body_add_img(
+    Overall_Surv_Curve_docx,
+    src = "Overall_Surv_Curve.png",
+    width = 10,
+    height = 7)
+
+print(
+  Overall_Surv_Curve_docx,
+  target = "Anchi_Overall_Surv_Curve.docx")
+```
+#### b) Figure 2: Grouped Curves, By HIV Infection Status
+```{r echo = T, include = T, message = F, warning = F}
+HIV_Group_Surv_Curve <-
+survfit2(
+  Survival_Object ~ HIV_Status,
+  data = Anchi_Data
+) %>%
+  ggsurvfit(
+    linewidth = 1.8,
+    linetype  = 1
+  ) +
+  scale_colour_manual(
+    values = c("black", "magenta1")
+  ) +
+  labs(
+    x = "Survival time (days)",
+    y = "Survival probability"
+  ) +
+  scale_x_continuous(
+    limits = c(0, 75),
+    breaks = c(0, 4, 12, 15, 37, 72),
+    expand = expansion(mult = c(0.01, 0.05))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 1),
+    breaks = c(0, 0.25, 0.50, 0.75, 1),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  theme(
+    
+    # Panel
+    panel.background = element_blank(),
+    panel.grid       = element_blank(),
+    panel.border     = element_rect(
+      colour = "black",
+      fill = NA,
+      linewidth = 1.0,
+      linetype = 1
+    ),
+    
+    # Title
+    plot.title = element_text(
+      face  = "bold",
+      size  = 14,
+      hjust = 0.5
+    ),
+    
+    # Y-axis
+    axis.line.y.left = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.y = element_text(
+      size   = 24,
+      colour = "black",
+      face   = "bold"
+    ),
+    axis.title.y = element_text(
+      size  = 24,
+      face  = "bold.italic",
+      hjust = 0.5,
+      vjust = 1.2
+    ),
+    axis.ticks.y = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # X-axis
+    axis.line.x.bottom = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.x = element_text(
+      size   = 24,
+      colour = "black",
+      face   = "bold",
+      hjust  = 0.85,
+      vjust  =  -0.1
+    ),
+    axis.title.x = element_text(
+      size  = 24,
+      face  = "bold.italic",
+      vjust = -0.125
+    ),
+    axis.ticks.x = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # Legend
+    legend.title      = element_blank(),
+    legend.text       = element_text(
+      size   = 22,
+      colour = "black",
+    ),
+    legend.background = element_blank(),
+    legend.key.size   = unit(0.5, "cm"),
+    legend.key.width  = unit(0.5, "cm"),
+    legend.key.height = unit(0.75, "cm"),
+    legend.position   = c(0.75, 0.75)
+  ) +
+  
+  # Median survival reference lines
+  
+  geom_segment(
+    aes(
+      x    = 15,
+      y    = 0.5,
+      xend = 15,
+      yend = 0
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  geom_segment(
+    aes(
+      x    = 0,
+      y    = 0.5,
+      xend = 15,
+      yend = 0.5
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  geom_segment(
+    aes(
+      x    = 12,
+      y    = 0.5,
+      xend = 12,
+      yend = 0
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  
+  # Censor marks
+  add_censor_mark(
+    shape  = "/",
+    size   = 8,
+    colour = "black"
+  ) +
+  
+  # Risk table
+  add_risktable(
+    size     = 4,
+    fontface = "bold",
+    theme = list(
+      theme_risktable_default(
+        axis.text.y.size = 10
+      )
+    )
+  )
+
+
+HIV_Group_Surv_Curve
+
+```
+Save grouped (HIV status) Kaplan-Meier survival curves to MS Word document
+```{r echo = F, include = F, message = F, warning = F}
+ggsave("HIV_Group_Surv_Curve.png",
+       HIV_Group_Surv_Curve,
+       width = 10,
+       height = 7,
+       units = "in",
+       dpi = 300)
+
+HIV_Group_Surv_Curve_docx <- read_docx()
+
+HIV_Group_Surv_Curve_docx <- 
+  body_add_img(
+    HIV_Group_Surv_Curve_docx,
+    src = "HIV_Group_Surv_Curve.png",
+    width = 10,
+    height = 7)
+
+print(
+  HIV_Group_Surv_Curve_docx,
+  target = "Anchi_HIV_Group_Surv_Curve.docx")
+```
+#### c) Figure 3: Grouped Curves, By Status of HIV Clinical Disease
+```{r echo = T, include = T, message = F, warning = F}
+Clinical_Group_Surv_Curve <-
+survfit2(
+  HIV_Survival_Object ~ Clinical_Status,
+  data = Anchi_HIV_Positive_Data
+) %>%
+  ggsurvfit(
+    linewidth = 1.8,
+    linetype  = 1
+  ) +
+  scale_colour_manual(
+    values = c("orange1", "black")
+  ) +
+  labs(
+    x = "Survival time (days)",
+    y = "Survival probability"
+  ) +
+  scale_x_continuous(
+    limits = c(0, 75),
+    breaks = c(0, 4, 10, 17, 72),
+    expand = expansion(mult = c(0.01, 0.05))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 1),
+    breaks = c(0, 0.25, 0.50, 0.75, 1),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  theme(
+    
+    # Panel
+    panel.background = element_blank(),
+    panel.grid       = element_blank(),
+    panel.border     = element_rect(
+      colour = "black",
+      fill = NA,
+      linewidth = 1.0,
+      linetype = 1
+    ),
+    
+    # Plot title
+    plot.title = element_text(
+      face  = "bold",
+      size  = 14,
+      hjust = 0.5
+    ),
+    
+    # Y-axis
+    axis.line.y.left = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.y = element_text(
+      size   = 24,
+      colour = "black",
+      face   = "bold"
+    ),
+    axis.title.y = element_blank(),
+    axis.ticks.y = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # X-axis
+    axis.line.x.bottom = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.x = element_text(
+      size   = 24,
+      colour = "black",
+      face   = "bold",
+      hjust  = 0.5,
+      vjust  = -0.1
+    ),
+    axis.title.x = element_text(
+      size  = 24,
+      face  = "bold.italic",
+      vjust = -0.125
+    ),
+    axis.ticks.x = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # Legend
+    legend.title      = element_blank(),
+    legend.text       = element_text(
+      size   = 22,
+      colour = "black"
+    ),
+    legend.background = element_blank(),
+    legend.key.size   = unit(0.5, "cm"),
+    legend.key.width  = unit(0.5, "cm"),
+    legend.key.height = unit(0.75, "cm"),
+    legend.position   = c(0.75, 0.75)
+  ) +
+  
+  # Median survival reference lines
+  geom_segment(
+    aes(
+      x    = 0,
+      y    = 0.5,
+      xend = 17,
+      yend = 0.5
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  geom_segment(
+    aes(
+      x    = 10,
+      y    = 0.5,
+      xend = 10,
+      yend = 0
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  geom_segment(
+    aes(
+      x    = 17,
+      y    = 0.5,
+      xend = 17,
+      yend = 0
+    ),
+    colour    = "black",
+    linetype  = 3,
+    linewidth = 0.75
+  ) +
+  
+  # Censor marks
+  add_censor_mark(
+    shape  = "/",
+    size   = 8,
+    colour = "black"
+  ) +
+  
+  # Risk table
+  add_risktable(
+    size     = 4,
+    fontface = "bold",
+    theme = list(
+      theme_risktable_default(
+        axis.text.y.size = 10
+      )
+    )
+  )
+
+Clinical_Group_Surv_Curve
+
+```
+Save grouped (clinical status) survival curves to MS Word document
+```{r echo = T, include = F, message = F, warning = F}
+ggsave("Clinical_Group_Surv_Curve.png",
+       Clinical_Group_Surv_Curve,
+       width = 10,
+       height = 7,
+       units = "in",
+       dpi = 300)
+
+Clinical_Group_Surv_Curve_docx <- read_docx()
+
+Clinical_Group_Surv_Curve_docx <- 
+  body_add_img(
+    Clinical_Group_Surv_Curve_docx,
+    src = "Clinical_Group_Surv_Curve.png",
+    width = 10,
+    height = 7)
+
+print(
+  Clinical_Group_Surv_Curve_docx,
+  target = "Clinical_Group_Surv_Curve.docx")
+```
+#### d) MERGED Grouped Curves
+```{r echo = T, include = T, message = F, warning = F}
+Anchi_Surv_Curves <-
+  cowplot::plot_grid(
+    HIV_Group_Surv_Curve,
+    Clinical_Group_Surv_Curve,
+    align      = "hv",
+    nrow       = 1,
+    ncol       = 2,
+    rel_widths = c(1, 1)
+  )
+
+Anchi_Surv_Curves
+```
+Save merged grouped Kaplan-Meier survival curves to MS Word
+```{r echo = T, include = F, message = F, warning = F}
+ggsave(
+  "Anch_Surv_Curves.png",
+  Anchi_Surv_Curves,
+  width = 24,
+  height = 12,
+  units = "in")
+
+Anch_Surv_Curves_Doc <- read_docx()
+
+Anch_Surv_Curves_Doc <- body_add_img(
+  Anch_Surv_Curves_Doc,
+  src =  "Anch_Surv_Curves.png",
+  width = 24,
+  height = 12)
+
+print(
+  Anch_Surv_Curves_Doc,
+  target = "Anch_Surv_Curves.docx")
+```
+
+## G. PROPORTIONAL HAZARDS (PH) ASSUMPTION
+### i. Schoenfeld Residuals Test, By HIV Infection Status
+```{r echo = T, include = T, message = F, warning = F}
+HIV_Cox_fit <- 
+  coxph(
+    Survival_Object ~ HIV_Status, 
+    data = Anchi_Data
+  )
+
+HIV_PH_test <- 
+  cox.zph(
+    HIV_Cox_fit
+  )
+
+print(HIV_PH_test)
+```
+
+### ii. Visualize Schoenfeld Residuals (By HIV Infection Status)
+```{r echo = T, include = T, message = F, warning = F}
+Schoenfeld_residualsplot <- 
+survminer::ggcoxzph(
+  #Theme
+  ggtheme = theme(
+    #Panel
+    panel.background = element_blank(),
+    panel.grid = element_blank(),
+    panel.border = element_rect(
+      fill = NA,
+      colour = "black",
+      linewidth = 1.0),
+    
+    #Plot title
+    plot.title = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    
+    #Y-axis
+    axis.text.y = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    axis.title.y = element_text(
+      size = 22,
+      face = "bold.italic",
+      vjust = 1.5,
+      hjust = 0.5),
+    axis.ticks.y = element_line(
+      colour = "black",
+      linewidth = 1.0),
+    
+    #X-axis
+    axis.text.x = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold",
+      angle = 0,
+      hjust = 0.5,
+      vjust = 0.5),
+    axis.title.x = element_text(
+      size = 22,
+      face = "bold.italic",
+      vjust = 1),
+    axis.ticks.x = element_line(
+      colour = "black",
+      linewidth = 1.0),
+    
+    #Legend
+    legend.text = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    legend.title = element_blank(),
+    legend.background = element_blank(),
+    legend.key.size = unit(0.5, 'cm'),
+    legend.key.width = unit(0.5, 'cm'),
+    legend.key.height = unit(0.75, 'cm'),
+    legend.position = c(0.75, 0.75)),
+  
+  #Plotting call
+  HIV_PH_test,
+  point.col = "red",
+  point.size = 2.5,
+  point.shape = 19,
+  point.alpha = 1,
+)
+
+Schoenfeld_residualsplot
+```
+### iii. Schoenfeld Residuals Test, By Status of HIV Clinical Disease
+```{r echo = T, include = T, message = F, warning = F}
+Clinic_Cox_fit <- 
+  coxph(
+    HIV_Survival_Object ~ Clinical_Status,
+    data = Anchi_HIV_Positive_Data
+  )
+
+Clinic_PH_test <- cox.zph(
+  Clinic_Cox_fit
+)
+
+print(Clinic_PH_test)
+
+```
+### iv. Visualize Schoenfeld Residuals (By Status of HIV Clinical Disease)
+```{r echo = T, include = T, message = F, warning = F}
+Schoenfeld_residualsplot_clinic <- 
+survminer::ggcoxzph(
+  #Theme
+  ggtheme = theme(
+    #Panel
+    panel.background = element_blank(),
+    panel.grid = element_blank(),
+    panel.border = element_rect(
+      fill = NA,
+      colour = "black",
+      linewidth = 1.0),
+    
+    #Plot title
+    plot.title = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    
+    #Y-axis
+    axis.text.y = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    axis.title.y = element_text(
+      size = 22,
+      face = "bold.italic",
+      vjust = 1.5,
+      hjust = 0.5),
+    axis.ticks.y = element_line(
+      colour = "black",
+      linewidth = 1.0),
+    
+    #X-axis
+    axis.text.x = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold",
+      angle = 0,
+      hjust = 0.5,
+      vjust = 0.5),
+    axis.title.x = element_text(
+      size = 22,
+      face = "bold.italic",
+      vjust = 1),
+    axis.ticks.x = element_line(
+      colour = "black",
+      linewidth = 1.0),
+    
+    #Legend
+    legend.text = element_text(
+      size = 22,
+      colour = "black",
+      face = "bold"),
+    legend.title = element_blank(),
+    legend.background = element_blank(),
+    legend.key.size = unit(0.5, 'cm'),
+    legend.key.width = unit(0.5, 'cm'),
+    legend.key.height = unit(0.75, 'cm'),
+    legend.position = c(0.75, 0.75)),
+  
+  #Plotting call
+  Clinic_PH_test,
+  point.col = "red",
+  point.size = 2.5,
+  point.shape = 19,
+  point.alpha = 1,
+)
+
+Schoenfeld_residualsplot_clinic
+```
+
+## H. LOG RANK TEST TO COMPARE GROUPED SURVIVAL (Assumes PH)
+### i. Compare Survival By HIV Infection Status 
+```{r echo = T, include = T, message = F, warning = F}
+survdiff(
+  Survival_Object ~ HIV_Status, 
+  data = Anchi_Data
+)
+```
+### ii. Compare Survival By Status of HIV Clinical Disease
+```{r echo = T, include = T, message = F, warning = F}
+survdiff(
+  HIV_Survival_Object ~ Clinical_Status,
+  data = Anchi_HIV_Positive_Data
+)
+```
+
+## I. INFERENTIAL STATISTICS
+### [1] AFT Weibull Regression with HIV Infection Status as Primary Exposure
+#### iii. Prepare (Full) Data & Determine Extent of Missingness
+```{r echo = T, include = F, message = F, warning = F}
+Anchi_HIV_RegData <- 
+  Anchi_Data %>% 
+  dplyr::mutate(
+    Dummy_Status_Reg = if_else(
+      Event_Status == "Censored",
+      0,
+      1,
+      missing = NA_real_
+    )
+  ) %>% 
+  dplyr::select(
+    -c(
+      Event_Status,
+      Dummy_Status,
+      CD4_Count,
+      ART_Therapy,
+      Suppressed_VL,
+      Clinical_Status
+    )
+  )
+```
+
+```{r echo = T, include = T, message = F, warning = F}
+100*(1-(nrow(na.omit(Anchi_HIV_RegData))/nrow(Anchi_HIV_RegData)))
+```
+
+#### iv. Perform Multivariate Imputation By Chained Equations (MICE) - MIDS Object
+```{r echo = T, include = F, message = F, warning = F}
+Anchi_Impute_HIV <- #mids object
+  mice::mice(
+    Anchi_HIV_RegData,     #Data set with missing values
+    m = 20,            #Number of imputed data sets to be created
+    maxit = 3,  #Number of iterations
+    seed = 1234 #To make results reproducible
+  ) 
+```
+#### v. Step-wise Regression (to Help Select Variables) using MIDS Object from MICE
+```{r echo = T, include = F, message = F, warning = F}
+Anchi_Cox_Models <-
+  with(
+    data = Anchi_Impute_HIV, #mids (multiply imputed datasets)
+    step(
+      coxph(
+        Surv(
+          time = Survival_Days,
+          event = Dummy_Status_Reg
+        ) ~
+          Age_Years +
+          Gender_Group +
+          BMI +
+          HIV_Status +
+          Co_Morbidity +
+          COVID_Vaccine +
+          Symptom_Duration +
+          Oxygen_Saturation +
+          Temperature_Celcius +
+          Respiratory_Rate +
+          Pulse_Rate +
+          BP_Systolic +
+          BP_Diastolic +
+          Conscious_Level +
+          Hemoglobin_Levels +
+          WBC_Count +
+          Lymphocyte_Count +
+          Platelet_Count +
+          Serum_Creatinine +
+          Urea_Levels +
+          Sodium_Level +
+          Potassium_Levels +
+          Random_Blood_Sugar +
+          C_Reactive_Protein +
+          D_Dimer +
+          Study_Site
+      ),
+      direction = "backward",
+      trace = 0
+    )
+  )
+
+```
+#### vi. Identify Frequently Selected Predictors
+```{r echo = T, include = F, message = F, warning = F}
+Anchi_Cox_Models$analyses
+```
+#### vii. Retain Frequently Selected [and a priori] Predictors
+```{r}
+Anchi_HIV_RegData_2 <- 
+  Anchi_Data %>% 
+  dplyr::mutate(
+    Dummy_Status_Reg = if_else(
+      Event_Status == "Censored",
+      0,
+      1,
+      missing = NA_real_
+    )
+  ) %>% 
+  dplyr::select(
+    Survival_Days,
+    Dummy_Status_Reg,
+    Age_Years,
+    Gender_Group,
+    HIV_Status,
+    Co_Morbidity,
+    BP_Diastolic,
+    WBC_Count,
+    Study_Site
+  )
+```
+#### viii. Convert all 0's to 0.5 because Weibull model does not work with time = 0 
+```{r}
+Anchi_HIV_RegData_2$Survival_Days <- 
+  pmax.int(
+    Anchi_HIV_RegData_2$Survival_Days,
+    0.5
+  )
+```
+#### ix. Perform Sensitivity Analysis: Imputed Data vs Complete Case Analysis
+##### a) Determine Extent of Missingness
+```{r}
+100*(1-(nrow(na.omit(Anchi_HIV_RegData_2))/nrow(Anchi_HIV_RegData_2)))
+```
+##### b) Perform multivariate imputation by chained equation (MICE)
+```{r echo = FALSE, include = FALSE, message = FALSE, warning = FALSE}
+Anchi_Impute_HIV_2 <- #mids object
+  mice::mice(
+    Anchi_HIV_RegData_2,     #Data set with missing values
+    m = 20,            #Number of imputed data sets to be created
+    maxit = 3,  #Number of iterations
+    seed = 1234 #To make results reproducible
+  )
+```
+##### c) Use MIDS Object to Generate MIRA Object
+```{r}
+Anchi_Weibull_AFT_Model <- #mira object
+  with(
+    data = Anchi_Impute_HIV_2, #mids object
+    expr = survreg(
+      Surv(
+        time = Survival_Days,
+        event = Dummy_Status_Reg
+      ) ~
+        Age_Years +
+        Gender_Group +
+        HIV_Status +
+        Co_Morbidity +
+        BP_Diastolic +
+        WBC_Count +
+        Study_Site,
+      dist = "weibull"
+    )
+  )
+
+#class(Anchi_Weibull_AFT_Model)
+
+```
+##### d) Use MIRA bject to Generate Pooled Estimates (with gtsummary)
+```{r}
+Anchi_AFT_PoolReg <- 
+  tbl_regression(
+    Anchi_Weibull_AFT_Model,
+    exponentiate = TRUE,
+    label = list(
+      Age_Years ~ "Age (years)",
+      Gender_Group ~ "Gender",
+      HIV_Status ~ "HIV status",
+      Co_Morbidity ~ "Co-morbidity",
+      BP_Diastolic ~ "Diastolic BP",
+      WBC_Count ~ "WBC count",
+      Study_Site ~ "Hospital"
+    )
+  ) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref.") %>% 
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTORS**") %>%
+  as_flex_table()
+
+Anchi_AFT_PoolReg
+```
+#### x. Perform Complete Case Analysis
+##### a) Adjusted AFT Weibull Regression Model
+```{r}
+Anchi_AFT_CCAReg <-
+survreg(
+  Surv(
+    time = Anchi_HIV_RegData_2$Survival_Days,
+    event = Anchi_HIV_RegData_2$Dummy_Status_Reg
+  ) ~
+    Age_Years +
+    Gender_Group +
+    HIV_Status +
+    Co_Morbidity +
+    BP_Diastolic +
+    WBC_Count +
+    Study_Site,
+  data = Anchi_HIV_RegData_2,
+  dist = "weibull"
+  )
+
+Anchi_AFT_CCAmodel <-
+  tbl_regression(
+    Anchi_AFT_CCAReg,
+    label = list(
+      Age_Years ~ "Age (yr)",
+      Gender_Group ~ "Sex",
+      HIV_Status ~ "HIV status",
+      Co_Morbidity ~ "Co-morbidity",
+      BP_Diastolic ~ "Diastolic BP",
+      WBC_Count ~ "WBC count",
+      Study_Site ~ "Hospital"
+    ),
+    tidy_fun = function(x, ...) {
+      broom::tidy(x, conf.int = TRUE) %>%
+        filter(term != "Log(scale)") %>%
+        mutate(
+          estimate = exp(estimate),
+          conf.low = exp(conf.low),
+          conf.high = exp(conf.high)
+        )
+    }
+  ) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref."
+  ) %>%
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  )
+
+Anchi_AFT_CCAmodel
+
+```
+##### b) Unadjusted AFT Weibull Regression Model
+```{r}
+Anchi_AFT_CCAsimple <-
+tbl_uvregression(
+  data = Anchi_HIV_RegData_2,
+  method = survreg,
+  y = Surv(
+    time = Survival_Days,
+    event = Dummy_Status_Reg
+  ),
+  method.args = list(
+    dist = "weibull"
+  ),
+  hide_n = T,
+  include = c(
+    Age_Years,
+    Gender_Group,
+    HIV_Status,
+    Co_Morbidity,
+    BP_Diastolic,
+    WBC_Count,
+    Study_Site
+  ),
+  label = list(
+    Age_Years ~ "Age (yr)",
+    Gender_Group ~ "Sex",
+    HIV_Status ~ "HIV status",
+    Co_Morbidity ~ "Co-morbidity",
+    BP_Diastolic ~ "Diastolic BP",
+    WBC_Count ~ "WBC count",
+    Study_Site ~ "Hospital"
+  ),
+  tidy_fun = function(x, ...) {
+    broom::tidy(x, conf.int = TRUE) %>%
+      filter(term != "Log(scale)") %>%
+      mutate(
+        estimate = exp(estimate),
+        conf.low = exp(conf.low),
+        conf.high = exp(conf.high)
+      )
+  }
+) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref."
+  ) %>%
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  )
+
+Anchi_AFT_CCAsimple
+```
+##### c) Merge Unadjusted & Adjusted Results from Complete Case Analysis
+```{r}
+Anchi_AFT_MergedTable <- 
+  tbl_merge(
+    tbls = list(
+      Anchi_AFT_CCAsimple,
+      Anchi_AFT_CCAmodel
+    ),
+    tab_spanner = c(
+      "**UNADJUSTED**",
+      "**ADJUSTED**"
+    )
+  ) %>%
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  ) %>% 
+  as_flex_table()
+
+Anchi_AFT_MergedTable
+```
+Missing data does not appear to have any effect on regression estimates
+
+##### d) Save & Report Results from Complete Case Analysis
+```{r}
+#SAVE MERGED REGRESSION TO WORD
+save_as_docx(
+  Anchi_AFT_MergedTable, 
+  path = "Anchi_AFT_MergedTable.docx"
+)
+```
+### [2]. AFT Weibull Regression with Status of HIV Clinical Disease as Primary Exposure
+Status of HIV Clinical Disease is based on CD4 count
+#### xi. Prepare [HIV Positve] Data & Determine Extent of Missingness
+```{r}
+Anchi_HIV_Positive_Data <- 
+  Anchi_HIV_Positive_Data %>% 
+  dplyr::select(
+    -c(
+      Event_Status,
+    )
+  )
+
+
+100*(1-(nrow(na.omit(Anchi_HIV_Positive_Data))/nrow(Anchi_HIV_Positive_Data)))
+```
+#### xii. Perform Multivariate Imputation By Chained Equations (MICE) - MIDS Object
+```{r}
+Anchi_Impute_Clinical <- #mids object
+  mice::mice(
+    Anchi_HIV_Positive_Data,     #Data set with missing values
+    m = 20,            #Number of imputed data sets to be created
+    maxit = 3,  #Number of iterations
+    seed = 1234 #To make results reproducible
+  )
+```
+#### xiii. Step-wise Regression (to Help Select Variables) using MIDS Object from MICE
+```{r}
+#Apply step-wise regression to each imputed data set
+Anchi_Cox_Clinic_Models <-
+  with(
+    data = Anchi_Impute_Clinical, #mids (multiply imputed datasets)
+    step(
+      coxph(
+        Surv(
+          time = Survival_Days,
+          event = Dummy_Status
+        ) ~
+          Age_Years +
+          Gender_Group +
+          BMI +
+          #HIV_Status +
+          Suppressed_VL +
+          ART_Therapy +
+          CD4_Count +
+          Clinical_Status +
+          Co_Morbidity +
+          COVID_Vaccine +
+          Symptom_Duration +
+          Oxygen_Saturation +
+          Temperature_Celcius +
+          Respiratory_Rate +
+          Pulse_Rate +
+          BP_Systolic +
+          BP_Diastolic +
+          Conscious_Level +
+          Hemoglobin_Levels +
+          WBC_Count +
+          Lymphocyte_Count +
+          Platelet_Count +
+          Serum_Creatinine +
+          Urea_Levels +
+          Sodium_Level +
+          Potassium_Levels +
+          Random_Blood_Sugar +
+          C_Reactive_Protein +
+          D_Dimer +
+          Study_Site
+      ),
+      direction = "backward",
+      trace = 0
+    )
+  )
+```
+#### xiv. Identify Frequently Selected Predictors
+```{r}
+Anchi_Cox_Clinic_Models$analyses
+```
+#### xv. Retain Frequently Selected [and a priori] Predictors
+```{r}
+Anchi_HIV_Positive_Data_2 <- 
+  Anchi_HIV_Positive_Data %>% 
+  dplyr::select(
+    Survival_Days,
+    Dummy_Status,
+    Age_Years,
+    Gender_Group,
+    BMI,
+    Suppressed_VL,
+    Symptom_Duration,
+    CD4_Count,
+    WBC_Count,
+    Lymphocyte_Count,
+    Clinical_Status,
+    Co_Morbidity,
+    Oxygen_Saturation,
+    Study_Site
+  )
+```
+#### xvi. Convert all 0's to 0.5 - Weibull model does not work with time = 0
+```{r}
+Anchi_HIV_Positive_Data_2$Survival_Days <- 
+  pmax.int(
+    Anchi_HIV_Positive_Data_2$Survival_Days,
+    0.5
+  )
+```
+#### xvii. Perform Sensitivity Analysis: Imputed Data vs Complete Case Analysis
+##### a) Perform multivariate imputation by chained equation (MICE)
+```{r}
+Anchi_Impute_Clinical_2 <- #mids object
+  mice::mice(
+    Anchi_HIV_Positive_Data_2,     #Data set with missing values
+    m = 20,            #Number of imputed data sets to be created
+    maxit = 3,  #Number of iterations
+    seed = 1234 #To make results reproducible
+  )
+```
+##### b) Use MIDS Object to Generate MIRA Object
+```{r}
+Anchi_Weibull_AFT_ClinicalModel <-
+  with(
+    data = Anchi_Impute_Clinical_2, #mids object
+    expr = survreg(
+      Surv(
+        time = Survival_Days,
+        event = Dummy_Status
+      ) ~
+        Age_Years +
+        Gender_Group +
+        Suppressed_VL +
+        Clinical_Status +
+        Co_Morbidity +
+        Study_Site,
+      dist = "weibull"
+    )
+  )
+
+#class(Anchi_Weibull_AFT_ClinicalModel)
+```
+##### c) Use mira object to generate pooled estimates (with gtsummary)
+```{r}
+Anchi_AFT_ClinicalPoolReg <- 
+  tbl_regression(
+    Anchi_Weibull_AFT_ClinicalModel,
+    exponentiate = TRUE,
+    label = list(
+      Age_Years ~ "Age",
+      Gender_Group ~ "Sex",
+      Suppressed_VL ~ "VL suppression",
+      Clinical_Status ~ "Clinical status",
+      Co_Morbidity ~ "Co-morbidity",
+      Study_Site ~ "Hospital"
+    )
+  ) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref.") %>% 
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTORS**") %>%
+  as_flex_table()
+
+Anchi_AFT_ClinicalPoolReg
+```
+#### xviii. Complete Case Analysis
+##### a) Adjusted AFT Weibull Regression Model
+```{r}
+Anchi_Clinical_AFT_simple <-
+  tbl_uvregression(
+    data = Anchi_HIV_Positive_Data_2,
+    method = survreg,
+    y = Surv(
+      time = Survival_Days,
+      event = Dummy_Status
+    ),
+    method.args = list(
+      dist = "weibull"
+    ),
+    hide_n = T,
+    include = c(
+      Age_Years,
+      Gender_Group,
+      Suppressed_VL,
+      Clinical_Status,
+      Co_Morbidity,
+      Study_Site
+    ),
+    label = list(
+      Age_Years ~ "Age",
+      Gender_Group ~ "Sex",
+      Suppressed_VL ~ "VL suppression",
+      Clinical_Status ~ "Clinical status",
+      Co_Morbidity ~ "Co-morbidity",
+      Study_Site ~ "Hospital"
+    ),
+    tidy_fun = function(x, ...) {
+      broom::tidy(x, conf.int = TRUE) %>%
+        filter(term != "Log(scale)") %>%
+        mutate(
+          estimate = exp(estimate),
+          conf.low = exp(conf.low),
+          conf.high = exp(conf.high)
+        )
+    }
+  ) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref."
+  ) %>%
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  )
+
+Anchi_Clinical_AFT_simple
+```
+##### b) Unadjusted AFT Weibull Regression Model
+```{r}
+Anchi_Clinical_AFT_CCAReg <-
+  survreg(
+    Surv(
+      time =  Survival_Days,
+      event =  Dummy_Status
+    ) ~
+      Age_Years +
+      Gender_Group +
+      Suppressed_VL +
+      Clinical_Status +
+      Co_Morbidity +
+      Study_Site,
+    data = Anchi_HIV_Positive_Data_2,
+    dist = "weibull"
+  )
+
+Anchi_Clinical_AFT_CCAmodel <-
+  tbl_regression(
+    Anchi_Clinical_AFT_CCAReg,
+    include = c(
+      Age_Years,
+      Gender_Group,
+      Suppressed_VL,
+      Clinical_Status,
+      Co_Morbidity,
+      Study_Site
+    ),
+    label = list(
+      Age_Years ~ "Age",
+      Gender_Group ~ "Sex",
+      Suppressed_VL ~ "VL suppression",
+      Clinical_Status ~ "Clinical status",
+      Co_Morbidity ~ "Co-morbidity",
+      Study_Site ~ "Hospital"
+    ),
+    tidy_fun = function(x, ...) {
+      broom::tidy(x, conf.int = TRUE) %>%
+        filter(term != "Log(scale)") %>%
+        mutate(
+          estimate = exp(estimate),
+          conf.low = exp(conf.low),
+          conf.high = exp(conf.high)
+        )
+    }
+  ) %>%
+  modify_table_styling(
+    columns = estimate,
+    rows = reference_row %in% TRUE, 
+    missing_symbol = "Ref."
+  ) %>%
+  bold_p() %>% 
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  )
+
+Anchi_Clinical_AFT_CCAmodel
+```
+##### c) Merge Unadjusted & Adjusted Results from Complete Case Analysis
+```{r}
+Anchi_Clinical_AFT_MergedTable <- 
+  tbl_merge(
+    tbls = list(
+      Anchi_Clinical_AFT_simple,
+      Anchi_Clinical_AFT_CCAmodel
+    ),
+    tab_spanner = c(
+      "**UNADJUSTED**",
+      "**ADJUSTED**"
+    )
+  ) %>%
+  bold_labels() %>%
+  italicize_levels() %>%
+  modify_header(
+    label = "**PREDICTOR**"
+  ) %>% 
+  as_flex_table()
+
+Anchi_Clinical_AFT_MergedTable
+```
+##### d) Save & Report Results from Complete Case Analysis
+```{r}
+save_as_docx(
+  Anchi_Clinical_AFT_MergedTable, 
+  path = "Anchi_Clinical_AF_MergedTable.docx"
+)
+```
+#### xix. Test Appropriateness of Weibull Model: Kaplan-Meier vs Fitted Weibull Curves Using GGPLOT2
+##### a) Extract KM Estimates
+```{r}
+km_fit <- survfit(
+  Surv(
+    time = Survival_Days,
+      event = Dummy_Status_Reg
+  ) ~ 1,
+  data = Anchi_HIV_RegData_2
+)
+
+
+km_df <- 
+  data.frame(
+  time = km_fit$time,
+  surv = km_fit$surv
+)
+```
+##### b) Fit Weibull Regression Model & Calculate Weibull Survival Function
+```{r}
+weib_fit <- 
+  survreg(
+    Surv(
+      time = Survival_Days,
+      event = Dummy_Status_Reg
+    ) ~ 1,
+    dist = "weibull",
+    data = Anchi_HIV_RegData_2
+  )
+
+shape <- 1/ weib_fit$scale
+
+scale <- exp(coef(weib_fit))
+
+```
+##### c) Create predicted survival values
+```{r}
+weibull_df <- 
+  data.frame(
+    time = seq(
+      0, 
+    max(
+      na.omit(
+        Anchi_HIV_RegData_2$Survival_Days
+      )
+    ), 
+    length.out = 500
+    )
+)
+
+
+weibull_df$surv <- 
+  exp(
+  -(weibull_df$time / scale)^shape
+)
+```
+##### d) Plot curves
+```{r}
+KM_Weibull_curves <- 
+ggplot() +
+  theme(
+    
+    # Panel
+    panel.background = element_blank(),
+    panel.grid       = element_blank(),
+    panel.border     = element_rect(
+      colour = "black",
+      fill = NA,
+      linewidth = 1.0,
+      linetype = 1
+    ),
+    
+    # Title
+    plot.title = element_text(
+      face  = "bold",
+      size  = 14,
+      hjust = 0.5
+    ),
+    
+    # Y-axis
+    axis.line.y.left = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.y = element_text(
+      size   = 25,
+      colour = "black",
+      face   = "bold"
+    ),
+    axis.title.y = element_text(
+      size  = 25,
+      face  = "bold.italic",
+      hjust = 0.5,
+      vjust = 0.99
+    ),
+    axis.ticks.y = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # X-axis
+    axis.line.x.bottom = element_line(
+      colour    = "black",
+      linewidth = 0.35
+    ),
+    axis.text.x = element_text(
+      size   = 25,
+      colour = "black",
+      face   = "bold",
+      hjust  = 0.85,
+      vjust  =  -0.1
+    ),
+    axis.title.x = element_text(
+      size  = 25,
+      face  = "bold.italic",
+      vjust = 1
+    ),
+    axis.ticks.x = element_line(
+      colour    = "black",
+      linewidth = 0.5
+    ),
+    
+    # Legend
+    legend.title      = element_blank(),
+    legend.text       = element_text(
+      size   = 25,
+      colour = "black",
+    ),
+    legend.background = element_blank(),
+    legend.key.size   = unit(0.5, "cm"),
+    legend.key.width  = unit(0.5, "cm"),
+    legend.key.height = unit(0.75, "cm"),
+    legend.position   = c(0.75, 0.75)
+  ) +
+  labs(
+    x = "Time (Days)",
+    y = "Survival Probability",
+    color = "black"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Kaplan-Meier" = "black",
+      "Weibull" = "red"
+    )
+  ) +
+  scale_x_continuous(
+    limits = c(0, 75),
+    breaks = c(0, 4, 14, 37, 72),
+    expand = expansion(mult = c(0.01, 0.05))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 1),
+    breaks = c(0, 0.25, 0.50, 0.75, 1),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  
+  #Kaplan-Meier curve
+  geom_step(
+    data = km_df,
+    aes(
+      x = time, 
+      y = surv, 
+      color = "Kaplan-Meier"
+    ),
+    linewidth = 1.2
+  ) +
+  
+  #Weibull model curve
+  geom_line(
+    data = weibull_df,
+    aes(
+      x = time, 
+      y = surv, 
+      color = "Weibull"
+    ),
+    linewidth = 1.2
+  )
+  
+
+KM_Weibull_curves
+```
+
+
